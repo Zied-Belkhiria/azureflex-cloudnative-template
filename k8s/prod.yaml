@@ -1,0 +1,163 @@
+# ======================
+# Zied App - PROD (fichier unique)
+# ======================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zied-app-prod
+  labels:
+    app: zied-app
+    env: prod
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zied-app-config
+  namespace: zied-app-prod
+data:
+  APP_PORT: "8080"
+  APP_PROFILE: "prod"
+  WELCOME_MESSAGE: "Zied App - PROD"
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zied-app-secret
+  namespace: zied-app-prod
+type: Opaque
+stringData:
+  DB_USERNAME: "change-me-prod"
+  DB_PASSWORD: "change-me-prod"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zied-app
+  namespace: zied-app-prod
+  labels:
+    app: zied-app
+    env: prod
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: zied-app
+  template:
+    metadata:
+      labels:
+        app: zied-app
+        env: prod
+    spec:
+      containers:
+        - name: zied-app
+          image: x1997z.azurecr.io/zied-app:prod
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: zied-app-config
+                  key: APP_PORT
+            - name: APP_PROFILE
+              valueFrom:
+                configMapKeyRef:
+                  name: zied-app-config
+                  key: APP_PROFILE
+            - name: WELCOME_MESSAGE
+              valueFrom:
+                configMapKeyRef:
+                  name: zied-app-config
+                  key: WELCOME_MESSAGE
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: zied-app-secret
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: zied-app-secret
+                  key: DB_PASSWORD
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "256Mi"
+            limits:
+              cpu: "800m"
+              memory: "768Mi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 25
+            periodSeconds: 20
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zied-app-svc
+  namespace: zied-app-prod
+spec:
+  selector:
+    app: zied-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+  type: ClusterIP
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: zied-app-ingress
+  namespace: zied-app-prod
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: zied-app.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: zied-app-svc
+                port:
+                  number: 80
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: zied-app-hpa
+  namespace: zied-app-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: zied-app
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65

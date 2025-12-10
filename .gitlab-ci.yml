@@ -1,0 +1,79 @@
+stages:
+  - build
+  - docker
+  - deploy
+
+variables:
+  ACR_LOGIN_SERVER: "x1997z.azurecr.io"
+  APP_NAME: "zied-app"
+  IMAGE_SHA: "$ACR_LOGIN_SERVER/$APP_NAME:$CI_COMMIT_SHORT_SHA"
+  IMAGE_LATEST: "$ACR_LOGIN_SERVER/$APP_NAME:latest"
+
+# Hypothèses :
+# - Les runners supportent Docker-in-Docker
+# - Les variables CI suivantes existent :
+#   ACR_USERNAME, ACR_PASSWORD
+# - Le KUBECONFIG est stocké comme variable protégée pour les jobs deploy
+
+build:
+  stage: build
+  image: maven:3.9-eclipse-temurin-17
+  script:
+    - cd app
+    - mvn -q clean test package
+  artifacts:
+    paths:
+      - app/target/*.jar
+
+docker-build:
+  stage: docker
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - echo "$ACR_PASSWORD" | docker login "$ACR_LOGIN_SERVER" -u "$ACR_USERNAME" --password-stdin
+    - docker build -t "$IMAGE_SHA" .
+    - docker push "$IMAGE_SHA"
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "dev" ]; then
+        docker tag "$IMAGE_SHA" "$ACR_LOGIN_SERVER/$APP_NAME:dev"
+        docker push "$ACR_LOGIN_SERVER/$APP_NAME:dev"
+      fi
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "rct" ]; then
+        docker tag "$IMAGE_SHA" "$ACR_LOGIN_SERVER/$APP_NAME:rct"
+        docker push "$ACR_LOGIN_SERVER/$APP_NAME:rct"
+      fi
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "main" ]; then
+        docker tag "$IMAGE_SHA" "$ACR_LOGIN_SERVER/$APP_NAME:prod"
+        docker push "$ACR_LOGIN_SERVER/$APP_NAME:prod"
+        docker tag "$IMAGE_SHA" "$IMAGE_LATEST"
+        docker push "$IMAGE_LATEST"
+      fi
+
+deploy-dev:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "dev"
+  script:
+    - kubectl apply -f k8s/dev.yaml
+
+deploy-rct:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "rct"
+  script:
+    - kubectl apply -f k8s/rct.yaml
+
+deploy-prod:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - kubectl apply -f k8s/prod.yaml
